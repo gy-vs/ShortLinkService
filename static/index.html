@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>短链接管理后台</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body class="bg-gray-100 min-h-screen">
+    <div class="container mx-auto px-4 py-8">
+        <h1 class="text-3xl font-bold text-center mb-8 text-gray-800">短链接管理后台</h1>
+        
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
+            <div class="bg-white rounded-lg shadow-md p-6">
+                <h2 class="text-xl font-semibold mb-4 text-gray-700">创建短链接</h2>
+                <form id="shortenForm" class="space-y-4">
+                    <div>
+                        <label class="block text-gray-600 mb-1">长链接 *</label>
+                        <input type="url" id="urlInput" required 
+                            class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500">
+                    </div>
+                    <div>
+                        <label class="block text-gray-600 mb-1">过期时间 (可选)</label>
+                        <input type="datetime-local" id="expiresInput"
+                            class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500">
+                    </div>
+                    <div>
+                        <label class="block text-gray-600 mb-1">最大访问次数 (可选，0表示无限制)</label>
+                        <input type="number" id="maxVisitsInput" min="0" value="0"
+                            class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500">
+                    </div>
+                    <button type="submit" 
+                        class="w-full bg-blue-500 text-white py-2 px-4 rounded-lg hover:bg-blue-600 transition">
+                        创建短链接
+                    </button>
+                </form>
+                <div id="result" class="mt-4 hidden">
+                    <p class="text-green-600">创建成功!</p>
+                    <p>短链接: <a id="shortLinkResult" href="" target="_blank" class="text-blue-500"></a></p>
+                </div>
+            </div>
+
+            <div class="bg-white rounded-lg shadow-md p-6">
+                <h2 class="text-xl font-semibold mb-4 text-gray-700">访问统计趋势</h2>
+                <canvas id="statsChart" height="200"></canvas>
+            </div>
+        </div>
+
+        <div class="mt-8 bg-white rounded-lg shadow-md p-6">
+            <div class="flex justify-between items-center mb-4">
+                <h2 class="text-xl font-semibold text-gray-700">短链接列表</h2>
+                <button id="deleteSelected" 
+                    class="bg-red-500 text-white py-2 px-4 rounded-lg hover:bg-red-600 transition disabled:opacity-50"
+                    disabled>
+                    批量删除选中
+                </button>
+            </div>
+            <div class="overflow-x-auto">
+                <table class="w-full table-auto">
+                    <thead>
+                        <tr class="bg-gray-50">
+                            <th class="px-4 py-2 text-left"><input type="checkbox" id="selectAll"></th>
+                            <th class="px-4 py-2 text-left">Code</th>
+                            <th class="px-4 py-2 text-left">原始链接</th>
+                            <th class="px-4 py-2 text-left">访问次数</th>
+                            <th class="px-4 py-2 text-left">创建时间</th>
+                            <th class="px-4 py-2 text-left">操作</th>
+                        </tr>
+                    </thead>
+                    <tbody id="urlList">
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let selectedCodes = new Set();
+
+        async function loadShortURLs() {
+            const res = await fetch('/api/admin/list');
+            const data = await res.json();
+            
+            const tbody = document.getElementById('urlList');
+            tbody.innerHTML = '';
+            
+            data.forEach(item => {
+                const tr = document.createElement('tr');
+                tr.className = 'border-b hover:bg-gray-50';
+                tr.innerHTML = `
+                    <td class="px-4 py-2">
+                        <input type="checkbox" class="itemCheckbox" value="${item.code}">
+                    </td>
+                    <td class="px-4 py-2 font-mono">
+                        <a href="/${item.code}" target="_blank" class="text-blue-500">${item.code}</a>
+                    </td>
+                    <td class="px-4 py-2 max-w-xs truncate" title="${item.original_url}">
+                        ${item.original_url}
+                    </td>
+                    <td class="px-4 py-2">${item.visit_count}</td>
+                    <td class="px-4 py-2">${new Date(item.created_at).toLocaleString()}</td>
+                    <td class="px-4 py-2">
+                        <a href="/admin.html?code=${item.code}" class="text-blue-500 hover:underline mr-2">统计</a>
+                    </td>
+                `;
+                tbody.appendChild(tr);
+            });
+
+            document.querySelectorAll('.itemCheckbox').forEach(cb => {
+                cb.addEventListener('change', handleSelection);
+            });
+        }
+
+        document.getElementById('selectAll').addEventListener('change', function(e) {
+            const checkboxes = document.querySelectorAll('.itemCheckbox');
+            checkboxes.forEach(cb => {
+                cb.checked = e.target.checked;
+                if (e.target.checked) {
+                    selectedCodes.add(cb.value);
+                } else {
+                    selectedCodes.delete(cb.value);
+                }
+            });
+            updateDeleteButton();
+        });
+
+        function handleSelection(e) {
+            if (e.target.checked) {
+                selectedCodes.add(e.target.value);
+            } else {
+                selectedCodes.delete(e.target.value);
+            }
+            updateDeleteButton();
+        }
+
+        function updateDeleteButton() {
+            document.getElementById('deleteSelected').disabled = selectedCodes.size === 0;
+        }
+
+        document.getElementById('deleteSelected').addEventListener('click', async function() {
+            if (selectedCodes.size === 0) return;
+            if (!confirm(`确定删除选中的 ${selectedCodes.size} 个短链接吗?`)) return;
+
+            await fetch('/api/admin/delete', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ codes: Array.from(selectedCodes) })
+            });
+            
+            selectedCodes.clear();
+            loadShortURLs();
+        });
+
+        document.getElementById('shortenForm').addEventListener('submit', async function(e) {
+            e.preventDefault();
+            
+            const url = document.getElementById('urlInput').value;
+            const expiresAt = document.getElementById('expiresInput').value;
+            const maxVisits = parseInt(document.getElementById('maxVisitsInput').value);
+            
+            const body = { url, max_visits: maxVisits };
+            if (expiresAt) {
+                body.expires_at = new Date(expiresAt).toISOString();
+            }
+            
+            const res = await fetch('/api/shorten', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body)
+            });
+            
+            const data = await res.json();
+            document.getElementById('result').classList.remove('hidden');
+            document.getElementById('shortLinkResult').href = data.short_url;
+            document.getElementById('shortLinkResult').textContent = data.short_url;
+            document.getElementById('urlInput').value = '';
+            
+            loadShortURLs();
+        });
+
+        function initChart() {
+            const ctx = document.getElementById('statsChart').getContext('2d');
+            new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: [],
+                    datasets: [{
+                        label: '总访问量',
+                        data: [],
+                        borderColor: 'rgb(59, 130, 246)',
+                        tension: 0.1
+                    }]
+                },
+                options: {
+                    responsive: true
+                }
+            });
+        }
+
+        loadShortURLs();
+        initChart();
+    </script>
+</body>
+</html>
